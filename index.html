@@ -1,0 +1,301 @@
+<!--
+GS Cart - Single-file Frontend
+Place this file (index.html) in a folder and open it in a modern browser.
+This is a complete front-end demo (HTML + CSS + JS) implementing:
+ - product listing
+ - add to cart / update quantities
+ - cart persistence in localStorage
+ - simulated checkout (no real payment processing) with success flow
+
+If you want a real payment integration (Stripe / Razorpay / PayPal), tell me which provider
+and whether you have a backend. I can split this into separate files or create a React app.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GS Cart — Demo Store</title>
+  <style>
+    :root{--brand:#2b6cb0;--accent:#ed8936;--bg:#f7fafc;--card:#ffffff;--muted:#6b7280}
+    *{box-sizing:border-box}
+    body{font-family:Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; margin:0; background:var(--bg); color:#111}
+    header{background:linear-gradient(90deg,var(--brand),#3b82f6 60%); color:#fff; padding:18px 20px; display:flex; align-items:center; justify-content:space-between}
+    .brand{display:flex;align-items:center;gap:12px}
+    .logo{width:44px;height:44px;border-radius:8px;background:#fff;color:var(--brand);display:grid;place-items:center;font-weight:700}
+    .container{max-width:1100px;margin:28px auto;padding:0 20px}
+
+    /* Product grid */
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:18px}
+    .card{background:var(--card);border-radius:12px;padding:14px;box-shadow:0 6px 18px rgba(11,12,16,0.06);display:flex;flex-direction:column}
+    .thumb{height:140px;border-radius:8px;background:#eef2ff;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--brand);margin-bottom:10px}
+    .title{font-size:16px;margin:6px 0}
+    .price{font-weight:700;color:var(--brand)}
+    .muted{color:var(--muted);font-size:13px}
+    .actions{margin-top:auto;display:flex;gap:8px}
+    button{cursor:pointer;border:0;padding:8px 12px;border-radius:8px}
+    .btn-primary{background:var(--brand);color:#fff}
+    .btn-outline{background:transparent;border:1px solid #e6edf6}
+
+    /* Cart sidebar */
+    .cart-btn{position:relative}
+    .badge{position:absolute;top:-8px;right:-8px;background:var(--accent);color:#fff;border-radius:999px;padding:4px 8px;font-size:12px}
+    .cart-panel{position:fixed;right:20px;top:80px;width:360px;max-width:92vw;background:var(--card);border-radius:12px;padding:14px;box-shadow:0 12px 36px rgba(11,12,16,0.12);display:flex;flex-direction:column;z-index:120}
+    .cart-item{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px dashed #eef2f6}
+    .cart-thumb{width:56px;height:56px;border-radius:8px;background:#f0f7ff;display:grid;place-items:center;color:var(--brand);font-weight:700}
+    .qty{display:flex;align-items:center;gap:6px}
+    .small{font-size:13px}
+
+    /* Checkout modal */
+    .modal-backdrop{position:fixed;inset:0;background:rgba(4,6,8,0.45);display:grid;place-items:center;z-index:200}
+    .modal{width:420px;max-width:94vw;background:var(--card);padding:18px;border-radius:12px}
+    .row{display:flex;justify-content:space-between;align-items:center}
+
+    footer{margin-top:34px;text-align:center;color:var(--muted);padding:20px}
+
+    @media (max-width:640px){header{padding:14px} .brand span{display:none}}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">GS</div>
+      <div>
+        <div style="font-weight:700">GS Cart</div>
+        <div style="font-size:13px;opacity:.9">Demo e‑commerce front-end</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:12px;align-items:center">
+      <div class="muted small">Secure · Fast · Demo</div>
+      <div>
+        <button class="cart-btn btn-outline" id="open-cart">Cart <span id="cart-count" class="badge" style="display:none">0</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section>
+      <h2 style="margin:0 0 10px">Featured products</h2>
+      <div class="grid" id="products"></div>
+    </section>
+
+    <footer>
+      Built with ❤️ for demo. This is a front-end only sample. No real payments are performed.
+    </footer>
+  </main>
+
+  <!-- Cart panel (hidden by default) -->
+  <div id="cart-panel" style="display:none" class="cart-panel">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <strong>Your cart</strong>
+      <button id="close-cart" class="btn-outline">Close</button>
+    </div>
+    <div id="cart-items" style="overflow:auto;max-height:360px"></div>
+    <div style="margin-top:10px">
+      <div class="row small" style="margin-bottom:8px"><div>Subtotal</div><div id="cart-subtotal">₹0</div></div>
+      <div style="display:flex;gap:8px">
+        <button id="continue-shopping" class="btn-outline" style="flex:1">Continue shopping</button>
+        <button id="checkout" class="btn-primary" style="flex:1">Checkout</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for checkout / payment simulation -->
+  <div id="modal-root" style="display:none"></div>
+
+  <script>
+    /* ===== sample product data ===== */
+    const PRODUCTS = [
+      {id: 'p1', title: 'Wireless Headphones', price: 2499, desc: 'Comfortable, long battery life'},
+      {id: 'p2', title: 'Smart Watch', price: 3499, desc: 'Fitness tracking, notifications'},
+      {id: 'p3', title: 'Portable Speaker', price: 1299, desc: 'Rich bass, compact size'},
+      {id: 'p4', title: 'Mechanical Keyboard', price: 3999, desc: 'RGB, tactile switches'},
+      {id: 'p5', title: 'Gaming Mouse', price: 1799, desc: 'High DPI, ergonomic'},
+      {id: 'p6', title: 'USB-C Charger', price: 799, desc: 'Fast charging 65W'}
+    ];
+
+    /* ===== Cart logic (simple) ===== */
+    const STORAGE_KEY = 'gs_cart_v1';
+
+    function readCart(){
+      try{ return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); }catch(e){return {}};
+    }
+    function writeCart(cart){ localStorage.setItem(STORAGE_KEY, JSON.stringify(cart)); updateCartUI(); }
+
+    function addToCart(productId, qty = 1){
+      const cart = readCart();
+      cart[productId] = (cart[productId] || 0) + qty;
+      writeCart(cart);
+      toast('Added to cart');
+    }
+
+    function setQuantity(productId, qty){
+      const cart = readCart();
+      if(qty <= 0){ delete cart[productId]; } else { cart[productId] = qty; }
+      writeCart(cart);
+    }
+
+    function clearCart(){ localStorage.removeItem(STORAGE_KEY); updateCartUI(); }
+
+    /* ===== UI Rendering ===== */
+    const productsEl = document.getElementById('products');
+    const cartPanel = document.getElementById('cart-panel');
+    const cartItemsEl = document.getElementById('cart-items');
+    const cartCountEl = document.getElementById('cart-count');
+    const cartSubtotalEl = document.getElementById('cart-subtotal');
+
+    function renderProducts(){
+      productsEl.innerHTML = '';
+      for(const p of PRODUCTS){
+        const div = document.createElement('div'); div.className = 'card';
+        div.innerHTML = `
+          <div class="thumb">${p.title.split(' ').map(w=>w[0]).slice(0,2).join('')}</div>
+          <div class="title">${p.title}</div>
+          <div class="muted">${p.desc}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
+            <div class="price">₹${p.price.toLocaleString()}</div>
+            <div style="display:flex;gap:8px">
+              <button class="btn-outline" data-id="${p.id}" onclick="addToCart('${p.id}',1)">Add</button>
+              <button class="btn-primary" onclick="quickBuy('${p.id}')">Buy</button>
+            </div>
+          </div>
+        `;
+        productsEl.appendChild(div);
+      }
+    }
+
+    function updateCartUI(){
+      const cart = readCart();
+      const ids = Object.keys(cart);
+      // count
+      const totalItems = ids.reduce((s,k)=>s+cart[k],0);
+      if(totalItems>0){cartCountEl.style.display='inline-block';cartCountEl.textContent = totalItems;} else {cartCountEl.style.display='none';}
+
+      // panel content
+      cartItemsEl.innerHTML = '';
+      let subtotal = 0;
+      if(ids.length===0){ cartItemsEl.innerHTML = '<div class="muted">Your cart is empty</div>'; }
+      for(const id of ids){
+        const product = PRODUCTS.find(p=>p.id===id);
+        if(!product) continue;
+        const qty = cart[id];
+        const line = product.price * qty;
+        subtotal += line;
+
+        const item = document.createElement('div'); item.className = 'cart-item';
+        item.innerHTML = `
+          <div class="cart-thumb">${product.title.split(' ').map(w=>w[0]).slice(0,2).join('')}</div>
+          <div style="flex:1">
+            <div style="font-weight:700">${product.title}</div>
+            <div class="small muted">₹${product.price.toLocaleString()} × ${qty} = ₹${line.toLocaleString()}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
+            <div class="qty">
+              <button onclick="changeQty('${id}', -1)" class="btn-outline">-</button>
+              <div style="min-width:26px;text-align:center">${qty}</div>
+              <button onclick="changeQty('${id}', 1)" class="btn-outline">+</button>
+            </div>
+            <button onclick="removeItem('${id}')" class="btn-outline small">Remove</button>
+          </div>
+        `;
+        cartItemsEl.appendChild(item);
+      }
+
+      cartSubtotalEl.textContent = '₹' + subtotal.toLocaleString();
+    }
+
+    function changeQty(id, delta){
+      const cart = readCart();
+      const newQty = (cart[id] || 0) + delta;
+      setQuantity(id, newQty);
+    }
+    function removeItem(id){ setQuantity(id, 0); }
+
+    // quickBuy : add and go to checkout
+    function quickBuy(id){ addToCart(id,1); openCart(); openCheckout(); }
+
+    /* ===== Cart panel controls ===== */
+    document.getElementById('open-cart').addEventListener('click', openCart);
+    document.getElementById('close-cart').addEventListener('click', closeCart);
+    document.getElementById('continue-shopping').addEventListener('click', closeCart);
+    document.getElementById('checkout').addEventListener('click', openCheckout);
+
+    function openCart(){ cartPanel.style.display = 'flex'; updateCartUI(); }
+    function closeCart(){ cartPanel.style.display = 'none'; }
+
+    /* ===== Checkout (simulated) ===== */
+    function openCheckout(){
+      const cart = readCart();
+      const ids = Object.keys(cart);
+      if(ids.length===0){ toast('Cart is empty'); return; }
+      // build modal
+      const modalRoot = document.getElementById('modal-root');
+      modalRoot.style.display='block';
+      modalRoot.innerHTML = `
+        <div class="modal-backdrop" onclick="closeModal(event)">
+          <div class="modal" onclick="event.stopPropagation()">
+            <h3>Checkout</h3>
+            <div id="checkout-lines" style="margin:12px 0;max-height:200px;overflow:auto"></div>
+            <div class="row" style="margin-top:12px"><strong>Total</strong><strong id="modal-total">₹0</strong></div>
+            <div style="margin-top:14px">
+              <label class="small muted">Name</label>
+              <input id="pay-name" placeholder="Your name" style="width:100%;padding:8px;margin-top:6px;border-radius:8px;border:1px solid #e6edf6" />
+            </div>
+            <div style="margin-top:12px;display:flex;gap:8px">
+              <button onclick="simulatePayment()" class="btn-primary" style="flex:1">Pay (Simulated)</button>
+              <button onclick="closeModal()" class="btn-outline" style="flex:1">Cancel</button>
+            </div>
+            <div style="margin-top:8px;font-size:12px;color:var(--muted)">This demo simulates a payment. Do not enter real card details.</div>
+          </div>
+        </div>
+      `;
+
+      // populate lines
+      const linesEl = document.getElementById('checkout-lines');
+      let subtotal = 0;
+      for(const id of ids){
+        const product = PRODUCTS.find(p=>p.id===id);
+        if(!product) continue;
+        const qty = cart[id];
+        const line = product.price * qty; subtotal += line;
+        const el = document.createElement('div'); el.className = 'row'; el.style.marginBottom='6px';
+        el.innerHTML = `<div>${product.title} × ${qty}</div><div>₹${line.toLocaleString()}</div>`;
+        linesEl.appendChild(el);
+      }
+      document.getElementById('modal-total').textContent = '₹' + subtotal.toLocaleString();
+    }
+
+    function closeModal(e){
+      const modalRoot = document.getElementById('modal-root'); modalRoot.style.display='none'; modalRoot.innerHTML='';
+    }
+
+    function simulatePayment(){
+      const name = document.getElementById('pay-name').value || 'Customer';
+      // simulate network delay
+      const modalRoot = document.getElementById('modal-root');
+      modalRoot.innerHTML = `<div class="modal-backdrop"><div class="modal"><div style="padding:18px 6px;text-align:center"><h3>Processing payment...</h3><div class="muted">Please wait</div></div></div></div>`;
+      setTimeout(()=>{
+        modalRoot.innerHTML = `<div class="modal-backdrop"><div class="modal" style="text-align:center;padding:26px"><h3>Payment successful ✅</h3><div class="muted" style="margin:12px 0">Thank you, ${escapeHtml(name)}. Your order has been placed.</div><button class="btn-primary" onclick="finishOrder()">Done</button></div></div>`;
+      }, 1200);
+    }
+
+    function finishOrder(){ closeModal(); clearCart(); toast('Order placed — simulated'); closeCart(); }
+
+    /* ===== small utilities ===== */
+    function toast(msg){
+      const el = document.createElement('div'); el.textContent = msg; el.style.position='fixed'; el.style.left='50%'; el.style.transform='translateX(-50%)'; el.style.bottom='26px'; el.style.background='rgba(17,24,39,0.95)'; el.style.color='#fff'; el.style.padding='10px 14px'; el.style.borderRadius='10px'; el.style.zIndex=9999; el.style.boxShadow='0 6px 16px rgba(2,6,23,0.2)'; document.body.appendChild(el);
+      setTimeout(()=>{ el.style.transition='opacity .25s'; el.style.opacity=0; setTimeout(()=>el.remove(),300); }, 1600);
+    }
+
+    function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    /* ===== initial build ===== */
+    renderProducts(); updateCartUI();
+
+    // expose for inline handlers
+    window.addToCart = addToCart; window.quickBuy = quickBuy; window.changeQty = changeQty; window.removeItem = removeItem; window.openCheckout = openCheckout; window.closeModal = closeModal; window.finishOrder = finishOrder;
+
+  </script>
+</body>
+</html>
